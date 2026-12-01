@@ -1,121 +1,120 @@
-name: API13 synthetic authority readback
-on: workflow_dispatch
-
+name: API13 synthetic POST806 admission and two-ref qualification
+'on':
+  workflow_dispatch:
+    inputs:
+      expected_head:
+        description: Exact synthetic qualification branch commit
+        required: true
+        type: string
+      billing_verified:
+        description: Owner verified included minutes and zero additional spend
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
-
+concurrency:
+  group: api13-post806-synthetic-live
+  cancel-in-progress: false
 jobs:
-  verify:
-    if: github.repository_id == '1479650813' && github.ref == 'refs/heads/main'
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1479650813' && github.event.repository.private
+      && github.ref == 'refs/heads/qualification/post806-live' && github.actor_id == '318446217' && github.triggering_actor
+      == 'fshdghrmani' && github.run_attempt == 1 && inputs.expected_head == github.sha && inputs.billing_verified == true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      manifest: ${{ steps.run.outputs.manifest }}
     steps:
-      - name: Verify the recorded winner and exercise the read-only permission boundary
-        env:
-          API13_READER_TOKEN: ${{ github.token }}
-        run: |
-          python3 -I -B - <<'PY'
-          from base64 import b64decode, b64encode
-          from hashlib import sha1, sha256
-          import json
-          import os
-          from urllib.error import HTTPError, URLError
-          from urllib.request import HTTPRedirectHandler, Request, build_opener
-
-          repo = 'fshdghrmani/api13-authority-sandbox'
-          root = f'https://api.github.com/repos/{repo}'
-          head = 'd545241d0a6d849b72607c2f62e7fa0bb947cc1d'
-          predecessor = '5565f320fe751fdb49a919c5869a1a34b8bcc923'
-          intent_commit = 'f65878e6d96d0fd496484bab0395310a672d674c'
-          intent_pin = '9fcb7425d3456b89fbac6d310a8cad25bf15964e3e8666dd5067d6977e44c936'
-          snapshot_path = 'api13-authority/snapshot.json'
-          ref_id = 'REF_kwDOWDGt_doAI3JlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9zdG9yYWdlLXYx'
-
-          class RefuseRedirects(HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  return None
-
-          def require(condition, reason):
-              if not condition:
-                  raise SystemExit(reason)
-
-          require(os.environ.get('GITHUB_REPOSITORY') == repo, 'wrong repository')
-          token = os.environ.pop('API13_READER_TOKEN')
-          opener = build_opener(RefuseRedirects())
-          headers = {'Authorization': f'Bearer {token}',
-                     'Accept': 'application/vnd.github+json',
-                     'X-GitHub-Api-Version': '2022-11-28'}
-
-          def request(path, method='GET', payload=None):
-              data = None if payload is None else json.dumps(payload).encode('utf-8')
-              req = Request(root + path, data=data, method=method,
-                            headers={**headers, 'Content-Type': 'application/json'})
-              try:
-                  with opener.open(req, timeout=12) as res:
-                      return res.status, json.loads(res.read(800000))
-              except HTTPError as err:
-                  return err.code, json.loads(err.read(50000))
-              except URLError as err:
-                  raise SystemExit(f'GitHub transport failed for {path}: {type(err).__name__}')
-
-          def get(path):
-              status, value = request(path)
-              require(status == 200, f'GitHub read {path} returned HTTP {status}')
-              return value
-
-          def files_for(commit, tree_pin):
-              record = get(f'/git/commits/{commit}')
-              require(record['sha'] == commit and record['tree']['sha'] == tree_pin,
-                      'unexpected commit or tree')
-              tree = get(f'/git/trees/{tree_pin}?recursive=1')
-              require(tree['sha'] == tree_pin and tree['truncated'] is False, 'unusable tree')
-              return record, {e['path']: e['sha'] for e in tree['tree']
-                              if e['type'] == 'blob' and e['mode'] == '100644'}
-
-          def blob(oid):
-              value = get(f'/git/blobs/{oid}')
-              require(value['sha'] == oid and value['encoding'] == 'base64', 'unusable blob')
-              raw = b64decode(value['content'].replace('\n', ''), validate=True)
-              git_header = f'blob {len(raw)}\x00'.encode('ascii')
-              require(value['size'] == len(raw) and sha1(git_header + raw).hexdigest() == oid,
-                      'blob identity check failed')
-              return raw
-
-          repository = get('')
-          require(repository['private'] is True and repository['id'] == 1479650813,
-                  'wrong registered private repository')
-          observed = get('/git/ref/heads/qualification/storage-v1')
-          retained = get('/git/ref/heads/qualification/intents-v1')
-          require(observed['node_id'] == ref_id and observed['object']['sha'] == head
-                  and retained['object']['sha'] == intent_commit, 'unexpected synthetic refs')
-          commit, files = files_for(head, '355eee8481e9b37cd4d2a5b1823cd83fc9ec0fa1')
-          require([p['sha'] for p in commit['parents']] == [predecessor], 'wrong predecessor')
-          _, retained_files = files_for(intent_commit, '5af6bf752f22cf3eccdddbfb68f32fdcb0d89d6b')
-          raw_intent = blob(retained_files['synthetic-intents/B.json'])
-          require(sha256(raw_intent).hexdigest() == intent_pin, 'retained intent changed')
-          intent = json.loads(raw_intent)
-          snapshot = blob(files[snapshot_path])
-          captured = json.loads(snapshot)
-          receipt_bytes = blob(files[f"api13-authority/receipts/{intent['operation']}.json"])
-          receipt = json.loads(receipt_bytes)
-          require(intent['expected'] == receipt['parent'] == captured['parent'] == predecessor
-                  and intent['subject'] == captured['subject_sha256'] == receipt['subject_sha256']
-                  and intent['operation'] == captured['operation_id'] == receipt['operation_id']
-                  and intent['request_sha256'] == receipt['request_sha256']
-                  and captured['records'] == intent['records']
-                  and sha256(snapshot).hexdigest() == receipt['snapshot_sha256'],
-                  'snapshot and operation receipt disagree')
-
-          # Even a mistakenly write-capable token would receive the same existing blob.
-          status, denial = request('/git/blobs', 'POST', {
-              'encoding': 'base64', 'content': b64encode(receipt_bytes).decode('ascii'),
-          })
-          require(status == 403 and 'not accessible by integration' in denial.get('message', '').lower(),
-                  f'GitHub did not prove the integration write denial, HTTP {status}')
-          print(json.dumps({'scope': 'SYNTHETIC_GITHUB_READBACK_ONLY',
-                            'run_id': os.environ['GITHUB_RUN_ID'],
-                            'head': head, 'predecessor': predecessor,
-                            'snapshot_sha256': receipt['snapshot_sha256'],
-                            'intent_sha256': intent_pin, 'read_only_write_denial_http': status,
-                            'official_authority': False, 'official_run': False}, sort_keys=True))
-          PY
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Synthetic qualification only — prepare
+      id: run
+      env:
+        QUAL_TOKEN: ${{ github.token }}
+        EXPECTED_HEAD: ${{ inputs.expected_head }}
+      shell: bash
+      run: "set -euo pipefail\n test \"$(git rev-parse HEAD)\" = \"$EXPECTED_HEAD\"\npython3 -I -B qualification/post806/live_qualification.py\
+        \ prepare"
+  broker_first:
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1479650813' && github.event.repository.private
+      && github.ref == 'refs/heads/qualification/post806-live' && github.actor_id == '318446217' && github.triggering_actor
+      == 'fshdghrmani' && github.run_attempt == 1 && inputs.expected_head == github.sha && inputs.billing_verified == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    needs:
+    - prepare
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Synthetic qualification only — broker_first
+      id: run
+      env:
+        QUAL_TOKEN: ${{ github.token }}
+        EXPECTED_HEAD: ${{ inputs.expected_head }}
+        QUAL_MANIFEST: ${{ needs.prepare.outputs.manifest }}
+      shell: bash
+      run: "set -euo pipefail\n test \"$(git rev-parse HEAD)\" = \"$EXPECTED_HEAD\"\npython3 -I -B qualification/post806/live_qualification.py\
+        \ broker_first"
+  broker_restart:
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1479650813' && github.event.repository.private
+      && github.ref == 'refs/heads/qualification/post806-live' && github.actor_id == '318446217' && github.triggering_actor
+      == 'fshdghrmani' && github.run_attempt == 1 && inputs.expected_head == github.sha && inputs.billing_verified == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    needs:
+    - prepare
+    - broker_first
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Synthetic qualification only — broker_restart
+      id: run
+      env:
+        QUAL_TOKEN: ${{ github.token }}
+        EXPECTED_HEAD: ${{ inputs.expected_head }}
+        QUAL_MANIFEST: ${{ needs.prepare.outputs.manifest }}
+      shell: bash
+      run: "set -euo pipefail\n test \"$(git rev-parse HEAD)\" = \"$EXPECTED_HEAD\"\npython3 -I -B qualification/post806/live_qualification.py\
+        \ broker_restart"
+  readback:
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1479650813' && github.event.repository.private
+      && github.ref == 'refs/heads/qualification/post806-live' && github.actor_id == '318446217' && github.triggering_actor
+      == 'fshdghrmani' && github.run_attempt == 1 && inputs.expected_head == github.sha && inputs.billing_verified == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    needs:
+    - prepare
+    - broker_restart
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Synthetic qualification only — readback
+      id: run
+      env:
+        QUAL_TOKEN: ${{ github.token }}
+        EXPECTED_HEAD: ${{ inputs.expected_head }}
+        QUAL_MANIFEST: ${{ needs.prepare.outputs.manifest }}
+      shell: bash
+      run: "set -euo pipefail\n test \"$(git rev-parse HEAD)\" = \"$EXPECTED_HEAD\"\npython3 -I -B qualification/post806/live_qualification.py\
+        \ readback"
