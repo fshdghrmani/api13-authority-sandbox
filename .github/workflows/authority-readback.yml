@@ -1,121 +1,124 @@
-name: API13 synthetic authority readback
-on: workflow_dispatch
-
-permissions:
-  contents: read
-
+name: API13 public synthetic access and ruleset entitlement probe
+'on':
+  workflow_dispatch:
+    inputs:
+      expected_head:
+        description: Exact reviewed public probe commit
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: api13-public-access-probe
+  cancel-in-progress: false
 jobs:
-  verify:
-    if: github.repository_id == '1479650813' && github.ref == 'refs/heads/main'
+  public_access_probe:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'fshdghrmani/api13-authority-sandbox' &&
+      github.repository_id == '1479650813' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/qualification/public-access-probe-v1' &&
+      github.actor_id == '318446217' &&
+      github.triggering_actor == 'fshdghrmani' &&
+      github.run_attempt == 1 &&
+      inputs.expected_head == github.sha
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Verify the recorded winner and exercise the read-only permission boundary
+      - name: Verify public entitlement and anonymous access to retained synthetic results
+        shell: bash
         env:
-          API13_READER_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
         run: |
+          set -euo pipefail
           python3 -I -B - <<'PY'
-          from base64 import b64decode, b64encode
-          from hashlib import sha1, sha256
           import json
           import os
-          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlparse
           from urllib.request import HTTPRedirectHandler, Request, build_opener
+          from urllib.error import HTTPError
 
-          repo = 'fshdghrmani/api13-authority-sandbox'
-          root = f'https://api.github.com/repos/{repo}'
-          head = 'd545241d0a6d849b72607c2f62e7fa0bb947cc1d'
-          predecessor = '5565f320fe751fdb49a919c5869a1a34b8bcc923'
-          intent_commit = 'f65878e6d96d0fd496484bab0395310a672d674c'
-          intent_pin = '9fcb7425d3456b89fbac6d310a8cad25bf15964e3e8666dd5067d6977e44c936'
-          snapshot_path = 'api13-authority/snapshot.json'
-          ref_id = 'REF_kwDOWDGt_doAI3JlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9zdG9yYWdlLXYx'
+          ROOT = 'https://api.github.com/repos/fshdghrmani/api13-authority-sandbox'
+          OLD_RUN = 46725738448
+          OLD_HEAD = 'b19d3d68f15bd3add6955ef9009dd7f331cb05cb'
+          JOBS = {142923082111: 'prepare', 142923545876: 'broker_first',
+                  142924061377: 'broker_restart', 142924961340: 'readback'}
+          MAX_REPLY = 2 * 1024 * 1024
 
-          class RefuseRedirects(HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  return None
+          def need(ok, reason):
+              if not ok:
+                  raise RuntimeError(reason)
 
-          def require(condition, reason):
-              if not condition:
-                  raise SystemExit(reason)
+          class PublicHTTPSRedirect(HTTPRedirectHandler):
+              max_redirections = 3
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  need(urlparse(newurl).scheme == 'https', 'non-HTTPS redirect')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-          require(os.environ.get('GITHUB_REPOSITORY') == repo, 'wrong repository')
-          token = os.environ.pop('API13_READER_TOKEN')
-          opener = build_opener(RefuseRedirects())
-          headers = {'Authorization': f'Bearer {token}',
-                     'Accept': 'application/vnd.github+json',
-                     'X-GitHub-Api-Version': '2022-11-28'}
+          opener = build_opener(PublicHTTPSRedirect())
 
-          def request(path, method='GET', payload=None):
-              data = None if payload is None else json.dumps(payload).encode('utf-8')
-              req = Request(root + path, data=data, method=method,
-                            headers={**headers, 'Content-Type': 'application/json'})
+          def get(path, allow_redirect=False):
+              url = ROOT + path
+              req = Request(url, headers={'Accept': 'application/vnd.github+json',
+                                           'X-GitHub-Api-Version': '2022-11-28',
+                                           'User-Agent': 'API13-public-synthetic-probe/1'},
+                            method='GET')
               try:
-                  with opener.open(req, timeout=12) as res:
-                      return res.status, json.loads(res.read(800000))
-              except HTTPError as err:
-                  return err.code, json.loads(err.read(50000))
-              except URLError as err:
-                  raise SystemExit(f'GitHub transport failed for {path}: {type(err).__name__}')
+                  with opener.open(req, timeout=15) as response:
+                      need(response.status == 200, 'unexpected final HTTP status')
+                      need(allow_redirect or response.geturl() == url, 'unexpected API redirect')
+                      raw = response.read(MAX_REPLY + 1)
+                      need(len(raw) <= MAX_REPLY, 'response too large')
+                      return raw
+              except HTTPError as exc:
+                  raise RuntimeError('public GET ' + path + ' returned HTTP ' + str(exc.code)) from None
+              except RuntimeError:
+                  raise
+              except Exception as exc:
+                  raise RuntimeError('public GET ' + path + ' failed: ' + type(exc).__name__) from None
 
-          def get(path):
-              status, value = request(path)
-              require(status == 200, f'GitHub read {path} returned HTTP {status}')
-              return value
+          def get_json(path):
+              return json.loads(get(path))
 
-          def files_for(commit, tree_pin):
-              record = get(f'/git/commits/{commit}')
-              require(record['sha'] == commit and record['tree']['sha'] == tree_pin,
-                      'unexpected commit or tree')
-              tree = get(f'/git/trees/{tree_pin}?recursive=1')
-              require(tree['sha'] == tree_pin and tree['truncated'] is False, 'unusable tree')
-              return record, {e['path']: e['sha'] for e in tree['tree']
-                              if e['type'] == 'blob' and e['mode'] == '100644'}
-
-          def blob(oid):
-              value = get(f'/git/blobs/{oid}')
-              require(value['sha'] == oid and value['encoding'] == 'base64', 'unusable blob')
-              raw = b64decode(value['content'].replace('\n', ''), validate=True)
-              git_header = f'blob {len(raw)}\x00'.encode('ascii')
-              require(value['size'] == len(raw) and sha1(git_header + raw).hexdigest() == oid,
-                      'blob identity check failed')
-              return raw
-
-          repository = get('')
-          require(repository['private'] is True and repository['id'] == 1479650813,
-                  'wrong registered private repository')
-          observed = get('/git/ref/heads/qualification/storage-v1')
-          retained = get('/git/ref/heads/qualification/intents-v1')
-          require(observed['node_id'] == ref_id and observed['object']['sha'] == head
-                  and retained['object']['sha'] == intent_commit, 'unexpected synthetic refs')
-          commit, files = files_for(head, '355eee8481e9b37cd4d2a5b1823cd83fc9ec0fa1')
-          require([p['sha'] for p in commit['parents']] == [predecessor], 'wrong predecessor')
-          _, retained_files = files_for(intent_commit, '5af6bf752f22cf3eccdddbfb68f32fdcb0d89d6b')
-          raw_intent = blob(retained_files['synthetic-intents/B.json'])
-          require(sha256(raw_intent).hexdigest() == intent_pin, 'retained intent changed')
-          intent = json.loads(raw_intent)
-          snapshot = blob(files[snapshot_path])
-          captured = json.loads(snapshot)
-          receipt_bytes = blob(files[f"api13-authority/receipts/{intent['operation']}.json"])
-          receipt = json.loads(receipt_bytes)
-          require(intent['expected'] == receipt['parent'] == captured['parent'] == predecessor
-                  and intent['subject'] == captured['subject_sha256'] == receipt['subject_sha256']
-                  and intent['operation'] == captured['operation_id'] == receipt['operation_id']
-                  and intent['request_sha256'] == receipt['request_sha256']
-                  and captured['records'] == intent['records']
-                  and sha256(snapshot).hexdigest() == receipt['snapshot_sha256'],
-                  'snapshot and operation receipt disagree')
-
-          # Even a mistakenly write-capable token would receive the same existing blob.
-          status, denial = request('/git/blobs', 'POST', {
-              'encoding': 'base64', 'content': b64encode(receipt_bytes).decode('ascii'),
-          })
-          require(status == 403 and 'not accessible by integration' in denial.get('message', '').lower(),
-                  f'GitHub did not prove the integration write denial, HTTP {status}')
-          print(json.dumps({'scope': 'SYNTHETIC_GITHUB_READBACK_ONLY',
-                            'run_id': os.environ['GITHUB_RUN_ID'],
-                            'head': head, 'predecessor': predecessor,
-                            'snapshot_sha256': receipt['snapshot_sha256'],
-                            'intent_sha256': intent_pin, 'read_only_write_denial_http': status,
-                            'official_authority': False, 'official_run': False}, sort_keys=True))
+          need(os.environ['GITHUB_SHA'] == os.environ['EXPECTED_HEAD'], 'wrong probe commit')
+          repo = get_json('')
+          need(repo.get('id') == 1479650813 and repo.get('full_name') ==
+               'fshdghrmani/api13-authority-sandbox' and repo.get('private') is False
+               and repo.get('visibility') == 'public', 'wrong public synthetic repository')
+          rulesets = get_json('/rulesets')
+          need(type(rulesets) is list, 'unexpected rulesets response')
+          run = get_json('/actions/runs/' + str(OLD_RUN))
+          need(run.get('id') == OLD_RUN and run.get('head_sha') == OLD_HEAD
+               and run.get('run_attempt') == 1 and run.get('conclusion') == 'success',
+               'retained run identity/result mismatch')
+          jobs = get_json('/actions/runs/' + str(OLD_RUN) + '/jobs?per_page=100')
+          need(jobs.get('total_count') == 4 and
+               {j['id']: j['name'] for j in jobs['jobs']} == JOBS and
+               all(j.get('conclusion') == 'success' for j in jobs['jobs']), 'retained jobs mismatch')
+          logs = get('/actions/jobs/142924961340/logs', allow_redirect=True).decode('utf-8')
+          found = {}
+          for line in logs.splitlines():
+              if '{' not in line:
+                  continue
+              try:
+                  row = json.loads(line[line.index('{'):])
+              except (ValueError, TypeError):
+                  continue
+              if type(row) is dict and row.get('scope') == 'SYNTHETIC_READBACK':
+                  need(row.get('case') not in found, 'duplicate retained case')
+                  need(row.get('official_authority') is False and row.get('official_run') is False and
+                       row.get('product_latch_qualified') is False and
+                       row.get('read_only_write_denial_http') == 403, 'retained scope/ACL mismatch')
+                  found[row['case']] = row['intent_sha256']
+          need(found == {'claim-unknown': '71d4f648a2784d501e8b2c9d52a04030e962d1d7f592274eb822112f83167750',
+                         'late-effect': '552af76674e59309a77175b3d1e0e8c3930fe1c50e2de370982e038d19b0e587'},
+               'retained anonymous log evidence mismatch')
+          print(json.dumps({'scope': 'PUBLIC_SYNTHETIC_ACCESS_ONLY',
+                            'repo_public': True, 'rulesets_get_http': 200,
+                            'returned_ruleset_count': len(rulesets), 'ruleset_enforcement_tested': False,
+                            'anonymous_run_read': True, 'anonymous_jobs_read': True,
+                            'anonymous_retained_log_read': True, 'retained_jobs_passed': 4,
+                            'read_only_write_denial_preserved': True, 'old_run_repeated': False,
+                            'product_latch_qualified': False, 'official_authority': False,
+                            'official_run': False, 'run_id': os.environ['GITHUB_RUN_ID']}, sort_keys=True))
           PY
