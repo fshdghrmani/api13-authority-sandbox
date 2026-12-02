@@ -1,23 +1,25 @@
-name: API13 public synthetic access and ruleset entitlement probe
+name: API13 public result access and authenticated log readback v2
 'on':
   workflow_dispatch:
     inputs:
       expected_head:
-        description: Exact reviewed public probe commit
+        description: Exact reviewed public results v2 commit
         required: true
         type: string
-permissions: {}
+permissions:
+  actions: read
+  contents: read
 concurrency:
-  group: api13-public-access-probe
+  group: api13-public-results-v2
   cancel-in-progress: false
 jobs:
-  public_access_probe:
+  public_result_access:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'fshdghrmani/api13-authority-sandbox' &&
       github.repository_id == '1479650813' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/qualification/public-access-probe-v1' &&
+      github.ref == 'refs/heads/qualification/public-results-v2' &&
       github.actor_id == '318446217' &&
       github.triggering_actor == 'fshdghrmani' &&
       github.run_attempt == 1 &&
@@ -25,100 +27,224 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Verify public entitlement and anonymous access to retained synthetic results
+      - name: Verify public receipt and original logs using read-only routes
         shell: bash
         env:
           EXPECTED_HEAD: ${{ inputs.expected_head }}
+          QUAL_READER_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -I -B - <<'PY'
+          import base64
+          import hashlib
           import json
           import os
-          from urllib.parse import urlparse
-          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          import re
           from urllib.error import HTTPError
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
           ROOT = 'https://api.github.com/repos/fshdghrmani/api13-authority-sandbox'
-          OLD_RUN = 46725738448
-          OLD_HEAD = 'b19d3d68f15bd3add6955ef9009dd7f331cb05cb'
+          RUN = 46725738448
+          HEAD = 'b19d3d68f15bd3add6955ef9009dd7f331cb05cb'
+          RECEIPT_PATH = 'qualification/results/run-46725738448.json'
+          RECEIPT_SHA256 = '7c9cdc811584790759626bd3f9858cdc47588eacfbe6af978f67e1316d717f41'
+          RECEIPT_BLOB = '7af013f52c9a0e8a136e7efb93014907c958d84a'
           JOBS = {142923082111: 'prepare', 142923545876: 'broker_first',
                   142924061377: 'broker_restart', 142924961340: 'readback'}
+          LOG_PATHS = {f'/actions/jobs/{job_id}/logs' for job_id in JOBS}
           MAX_REPLY = 2 * 1024 * 1024
+
+
+          class ReadbackError(RuntimeError):
+              pass
+
 
           def need(ok, reason):
               if not ok:
-                  raise RuntimeError(reason)
+                  raise ReadbackError(reason)
 
-          class PublicHTTPSRedirect(HTTPRedirectHandler):
-              max_redirections = 3
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  need(urlparse(newurl).scheme == 'https', 'non-HTTPS redirect')
-                  return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-          opener = build_opener(PublicHTTPSRedirect())
+          class Denied(Exception):
+              def __init__(self, status, hop):
+                  self.status = status
+                  self.stage = 'api' if hop == 0 else 'log_storage'
+                  super().__init__(f'{self.stage} HTTP {status}')
 
-          def get(path, allow_redirect=False):
-              url = ROOT + path
-              req = Request(url, headers={'Accept': 'application/vnd.github+json',
-                                           'X-GitHub-Api-Version': '2022-11-28',
-                                           'User-Agent': 'API13-public-synthetic-probe/1'},
-                            method='GET')
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+
+          opener = build_opener(ProxyHandler({}), NoRedirect())
+
+
+          def check_log_location(url):
+              need(all(32 < ord(c) < 127 for c in url), 'invalid log storage location')
               try:
-                  with opener.open(req, timeout=15) as response:
-                      need(response.status == 200, 'unexpected final HTTP status')
-                      need(allow_redirect or response.geturl() == url, 'unexpected API redirect')
-                      raw = response.read(MAX_REPLY + 1)
-                      need(len(raw) <= MAX_REPLY, 'response too large')
-                      return raw
-              except HTTPError as exc:
-                  raise RuntimeError('public GET ' + path + ' returned HTTP ' + str(exc.code)) from None
-              except RuntimeError:
-                  raise
-              except Exception as exc:
-                  raise RuntimeError('public GET ' + path + ' failed: ' + type(exc).__name__) from None
+                  target = urlsplit(url)
+              except ValueError:
+                  raise RuntimeError('invalid log storage location') from None
+              need(target.scheme == 'https' and not target.fragment and target.path.startswith('/') and
+                   re.fullmatch(r'(?:productionresultssa[a-z0-9]*\.blob\.core\.windows\.net|'
+                                r'results-receiver\.actions\.githubusercontent\.com)(?::443)?',
+                                target.netloc.lower()) is not None, 'unapproved log storage location')
+
+
+          def get(path, token=None, redirects=False):
+              need(path.startswith('/') or path == '', 'non-repository API path')
+              need((token is None and not redirects) or path in LOG_PATHS, 'log reader path outside pinned jobs')
+              url = ROOT + path
+              for hop in range(4):
+                  headers = {'User-Agent': 'API13-public-result-probe/2'}
+                  if hop == 0:
+                      headers.update({'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
+                      if token is not None:
+                          headers['Authorization'] = 'Bearer ' + token
+                  try:
+                      req = Request(url, headers=headers, method='GET')
+                      with opener.open(req, timeout=15) as response:
+                          need(response.status == 200, 'unexpected final HTTP status')
+                          raw = response.read(MAX_REPLY + 1)
+                          need(len(raw) <= MAX_REPLY, 'bounded response exceeded')
+                          return raw
+                  except HTTPError as exc:
+                      status, target = exc.code, exc.headers.get('Location')
+                      exc.close()
+                      if redirects and status == 302 and target and hop < 3:
+                          check_log_location(target)
+                          url = target  # no Authorization is sent beyond the original API request
+                          continue
+                      raise Denied(status, hop) from None
+                  except ReadbackError:
+                      raise
+                  except Exception as exc:
+                      raise RuntimeError('GET failed: ' + type(exc).__name__) from None
+              raise RuntimeError('redirect bound exhausted')
+
 
           def get_json(path):
               return json.loads(get(path))
 
-          need(os.environ['GITHUB_SHA'] == os.environ['EXPECTED_HEAD'], 'wrong probe commit')
-          repo = get_json('')
-          need(repo.get('id') == 1479650813 and repo.get('full_name') ==
-               'fshdghrmani/api13-authority-sandbox' and repo.get('private') is False
-               and repo.get('visibility') == 'public', 'wrong public synthetic repository')
-          rulesets = get_json('/rulesets')
-          need(type(rulesets) is list, 'unexpected rulesets response')
-          run = get_json('/actions/runs/' + str(OLD_RUN))
-          need(run.get('id') == OLD_RUN and run.get('head_sha') == OLD_HEAD
-               and run.get('run_attempt') == 1 and run.get('conclusion') == 'success',
-               'retained run identity/result mismatch')
-          jobs = get_json('/actions/runs/' + str(OLD_RUN) + '/jobs?per_page=100')
-          need(jobs.get('total_count') == 4 and
-               {j['id']: j['name'] for j in jobs['jobs']} == JOBS and
-               all(j.get('conclusion') == 'success' for j in jobs['jobs']), 'retained jobs mismatch')
-          logs = get('/actions/jobs/142924961340/logs', allow_redirect=True).decode('utf-8')
-          found = {}
-          for line in logs.splitlines():
-              if '{' not in line:
-                  continue
+
+          def verify_log_digest(job_id, raw, expected):
+              actual = hashlib.sha256(raw).hexdigest()
+              decoded = raw
+              mode = 'identity'
+              if actual != expected:
+                  # All four original connector texts had a BOM, 158 LF, zero CR and a final LF.
+                  eligible = (raw.startswith(b'\xef\xbb\xbf') and raw.endswith(b'\r\n') and
+                              raw.count(b'\r\n') == raw.count(b'\r') == raw.count(b'\n') == 158)
+                  decoded = raw.replace(b'\r\n', b'\n') if eligible else b''
+                  need(eligible and decoded.replace(b'\n', b'\r\n') == raw and hashlib.sha256(decoded).hexdigest() == expected,
+                       f'job {job_id} log digest mismatch: expected {expected}, observed {actual}, {len(raw)} bytes')
+                  mode = 'uniform_crlf_to_verified_lf'
+              return {'job_id': job_id, 'mode': mode, 'raw_sha256': actual, 'raw_bytes': len(raw),
+                      'connector_sha256': expected, 'connector_bytes': len(decoded)}
+
+
+          def extract(raw):
+              result = []
+              for line in raw.decode('utf-8').splitlines():
+                  match = re.fullmatch(r'(\d{4}-\S+Z) (\{".*\})\s*', line)
+                  if match is None:
+                      continue
+                  try:
+                      row = json.loads(match[2])
+                  except (ValueError, TypeError):
+                      continue
+                  result.append({'timestamp': match[1], 'record': row})
+              return result
+
+
+          def main():
+              commit = os.environ['GITHUB_SHA']
+              need(re.fullmatch('[a-f0-9]{40}', commit) is not None and commit == os.environ['EXPECTED_HEAD'],
+                   'wrong public result candidate')
+              token = os.environ.pop('QUAL_READER_TOKEN')
+              need(bool(token), 'missing job-scoped read-only token')
+              repo = get_json('')
+              need(repo.get('id') == 1479650813 and repo.get('full_name') == 'fshdghrmani/api13-authority-sandbox'
+                   and repo.get('private') is False and repo.get('visibility') == 'public', 'wrong public repository')
+              rules = get_json('/rulesets')
+              need(type(rules) is list, 'rulesets response mismatch')
+              run = get_json('/actions/runs/' + str(RUN))
+              need(run.get('id') == RUN and run.get('head_sha') == HEAD and run.get('run_attempt') == 1
+                   and run.get('conclusion') == 'success', 'retained run mismatch')
+              jobs = get_json('/actions/runs/' + str(RUN) + '/jobs?per_page=100')
+              need(jobs.get('total_count') == 4 and len(jobs['jobs']) == 4 and
+                   {j['id']: j['name'] for j in jobs['jobs']} == JOBS and
+                   all(j.get('conclusion') == 'success' for j in jobs['jobs']), 'retained jobs mismatch')
+              published = get_json('/contents/' + RECEIPT_PATH + '?ref=' + commit)
+              need(published.get('path') == RECEIPT_PATH and published.get('encoding') == 'base64',
+                   'public receipt response mismatch')
+              raw = base64.b64decode(published['content'].replace('\n', ''), validate=True)
+              need(hashlib.sha256(raw).hexdigest() == RECEIPT_SHA256, 'public receipt digest mismatch')
+              need(published['size'] == len(raw) == 7602 and published['sha'] == RECEIPT_BLOB == hashlib.sha1(
+                   f'blob {len(raw)}\0'.encode('ascii') + raw).hexdigest(), 'public receipt Git identity mismatch')
+              receipt = json.loads(raw)
+              need(receipt.get('schema') == 'API13-PUBLIC-SYNTHETIC-RESULT-RECEIPT/1'
+                   and receipt.get('repository_id') == 1479650813 and receipt['run']['id'] == RUN
+                   and receipt['run']['head'] == HEAD and receipt['run']['conclusion'] == 'success'
+                   and receipt.get('official_authority') is False and receipt.get('official_run') is False
+                   and receipt.get('product_latch_qualified') is False, 'receipt scope mismatch')
+              expected = {j['job_id']: j for j in receipt['jobs']}
+              need(len(receipt['jobs']) == 4 and set(expected) == set(JOBS), 'receipt job set mismatch')
+              anonymous_status = None
+              anonymous_denial_stage = None
               try:
-                  row = json.loads(line[line.index('{'):])
-              except (ValueError, TypeError):
-                  continue
-              if type(row) is dict and row.get('scope') == 'SYNTHETIC_READBACK':
-                  need(row.get('case') not in found, 'duplicate retained case')
-                  need(row.get('official_authority') is False and row.get('official_run') is False and
-                       row.get('product_latch_qualified') is False and
-                       row.get('read_only_write_denial_http') == 403, 'retained scope/ACL mismatch')
-                  found[row['case']] = row['intent_sha256']
-          need(found == {'claim-unknown': '71d4f648a2784d501e8b2c9d52a04030e962d1d7f592274eb822112f83167750',
-                         'late-effect': '552af76674e59309a77175b3d1e0e8c3930fe1c50e2de370982e038d19b0e587'},
-               'retained anonymous log evidence mismatch')
-          print(json.dumps({'scope': 'PUBLIC_SYNTHETIC_ACCESS_ONLY',
-                            'repo_public': True, 'rulesets_get_http': 200,
-                            'returned_ruleset_count': len(rulesets), 'ruleset_enforcement_tested': False,
-                            'anonymous_run_read': True, 'anonymous_jobs_read': True,
-                            'anonymous_retained_log_read': True, 'retained_jobs_passed': 4,
-                            'read_only_write_denial_preserved': True, 'old_run_repeated': False,
-                            'product_latch_qualified': False, 'official_authority': False,
-                            'official_run': False, 'run_id': os.environ['GITHUB_RUN_ID']}, sort_keys=True))
+                  old_reader = get('/actions/jobs/142924961340/logs', redirects=True)
+                  verify_log_digest(142924961340, old_reader, expected[142924961340]['decoded_utf8_log_sha256'])
+                  need(extract(old_reader) == expected[142924961340]['records'], 'anonymous reader log mismatch')
+                  anonymous_status = 200
+              except Denied as exc:
+                  need(exc.status == 403, 'anonymous log unexpected status: ' + str(exc.status))
+                  anonymous_status = 403
+                  anonymous_denial_stage = exc.stage
+              print(json.dumps({'scope': 'PUBLIC_RESULT_ACCESS_OBSERVATION', 'repo_public': True,
+                                'rulesets_get_http': 200, 'ruleset_count': len(rules),
+                                'anonymous_metadata_read': True, 'anonymous_receipt_read': True,
+                                'receipt_sha256': RECEIPT_SHA256, 'anonymous_raw_reader_log_http': anonymous_status,
+                                'anonymous_denial_stage': anonymous_denial_stage,
+                                'ruleset_enforcement_tested': False}, sort_keys=True), flush=True)
+              log_digests = []
+              record_count = 0
+              for job_id, name in JOBS.items():
+                  item = expected[job_id]
+                  need(item['name'] == name and item['conclusion'] == 'success', 'receipt job identity mismatch')
+                  raw_log = get('/actions/jobs/' + str(job_id) + '/logs', token=token, redirects=True)
+                  log_digests.append(verify_log_digest(job_id, raw_log, item['decoded_utf8_log_sha256']))
+                  records = extract(raw_log)
+                  need(records == item['records'], 'authenticated original log records differ: ' + name)
+                  record_count += len(records)
+              need(record_count == 7, 'unexpected retained record count')
+              readers = expected[142924961340]['records']
+              need({x['record']['case'] for x in readers} == {'claim-unknown', 'late-effect'}, 'wrong retained cases')
+              for x in readers:
+                  row = x['record']
+                  need(row['scope'] == 'SYNTHETIC_READBACK' and row['read_only_write_denial_http'] == 403
+                       and row['official_authority'] is False and row['official_run'] is False
+                       and row['product_latch_qualified'] is False, 'wrong retained authority scope')
+                  for role in ('state', 'journal', 'ticket'):
+                      ref_path = 'heads/qualification/post806-run-46725738448/' + row['case'] + '-' + role
+                      ref = get_json('/git/ref/' + ref_path)
+                      need(ref['ref'] == 'refs/' + ref_path and ref['object']['type'] == 'commit'
+                           and ref['object']['sha'] == row[role], 'retained synthetic ref changed')
+              print(json.dumps({'scope': 'PUBLIC_SYNTHETIC_RESULT_ACCESS_ONLY', 'run_id': os.environ['GITHUB_RUN_ID'],
+                                'source_run_id': RUN, 'public_result_receipt_verified': True,
+                                'anonymous_raw_reader_log_http': anonymous_status,
+                                'anonymous_denial_stage': anonymous_denial_stage,
+                                'authenticated_log_jobs_verified': 4, 'exact_source_records_verified': record_count,
+                                'raw_decoded_digest_match_count': sum(d['mode'] == 'identity' for d in log_digests),
+                                'reconciled_digest_count': sum(d['mode'] != 'identity' for d in log_digests),
+                                'per_job_log_digests': log_digests,
+                                'retained_ref_matches': 6, 'ruleset_count': len(rules),
+                                'ruleset_enforcement_tested': False, 'old_run_repeated': False,
+                                'retained_reader_write_denial_http': 403, 'product_latch_qualified': False,
+                                'official_authority': False, 'official_run': False}, sort_keys=True), flush=True)
+
+
+          if __name__ == '__main__':
+              main()
           PY

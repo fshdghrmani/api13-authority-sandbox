@@ -1,0 +1,179 @@
+{
+  "schema": "API13-PUBLIC-SYNTHETIC-RESULT-RECEIPT/1",
+  "scope": "SYNTHETIC_ONLY_NO_OFFICIAL_AUTHORITY",
+  "provenance": "Extracted from authenticated GitHub Actions job logs and live Git ref readback; not a provider-signed attestation or new qualification run. Raw log digests are for decoded UTF-8 text returned by the reader.",
+  "repository": "fshdghrmani/api13-authority-sandbox",
+  "repository_id": 1479650813,
+  "run": {
+    "id": 46725738448,
+    "attempt": 1,
+    "head": "b19d3d68f15bd3add6955ef9009dd7f331cb05cb",
+    "conclusion": "success",
+    "url": "https://github.com/fshdghrmani/api13-authority-sandbox/actions/runs/46725738448",
+    "created_at": "2026-12-01T19:23:21Z",
+    "updated_at": "2026-12-01T19:26:42Z"
+  },
+  "jobs": [
+    {
+      "job_id": 142923082111,
+      "name": "prepare",
+      "conclusion": "success",
+      "log_url": "https://github.com/fshdghrmani/api13-authority-sandbox/actions/runs/46725738448/job/142923082111",
+      "decoded_utf8_log_sha256": "ccf286bc30a747ecd3d30d1ec2de3c6d4afcee8987a3837fd8c999c45774bdd4",
+      "records": [
+        {
+          "timestamp": "2026-12-01T19:23:59.9413899Z",
+          "record": {
+            "manifest": {
+              "claim-unknown": {
+                "journal": "137cbd520c1e0dd3ec0958c9a38962ad9ddbba3b",
+                "nodes": {
+                  "journal": "REF_kwDOWDGt_doARnJlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9wb3N0ODA2LXJ1bi00NjcyNTczODQ0OC9jbGFpbS11bmtub3duLWpvdXJuYWw",
+                  "state": "REF_kwDOWDGt_doARHJlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9wb3N0ODA2LXJ1bi00NjcyNTczODQ0OC9jbGFpbS11bmtub3duLXN0YXRl",
+                  "ticket": "REF_kwDOWDGt_doARXJlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9wb3N0ODA2LXJ1bi00NjcyNTczODQ0OC9jbGFpbS11bmtub3duLXRpY2tldA"
+                },
+                "state": "035cdf55b52dab95b336048f9b9b9f011a589ff1",
+                "ticket": "0266668a360f79dd7a38415a6f3429c24f16fa02"
+              },
+              "late-effect": {
+                "journal": "acb127f0c74d50cf9b7764d3877e97a640fd7a2b",
+                "nodes": {
+                  "journal": "REF_kwDOWDGt_doARHJlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9wb3N0ODA2LXJ1bi00NjcyNTczODQ0OC9sYXRlLWVmZmVjdC1qb3VybmFs",
+                  "state": "REF_kwDOWDGt_doAQnJlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9wb3N0ODA2LXJ1bi00NjcyNTczODQ0OC9sYXRlLWVmZmVjdC1zdGF0ZQ",
+                  "ticket": "REF_kwDOWDGt_doAQ3JlZnMvaGVhZHMvcXVhbGlmaWNhdGlvbi9wb3N0ODA2LXJ1bi00NjcyNTczODQ0OC9sYXRlLWVmZmVjdC10aWNrZXQ"
+                },
+                "state": "1c3930de60c6ed1f0ed6bbc6d3bb441efd7c0f6c",
+                "ticket": "03eb4dd6982ef2d95b8dc43583c5fafcab177640"
+              }
+            },
+            "scope": "SYNTHETIC_PRE_ADMISSION"
+          }
+        }
+      ]
+    },
+    {
+      "job_id": 142923545876,
+      "name": "broker_first",
+      "conclusion": "success",
+      "log_url": "https://github.com/fshdghrmani/api13-authority-sandbox/actions/runs/46725738448/job/142923545876",
+      "decoded_utf8_log_sha256": "a8dd162b6d743b8a5defd25daba0b67195e781a49f7fe242de68cc893cc4c764",
+      "records": [
+        {
+          "timestamp": "2026-12-01T19:24:18.4869772Z",
+          "record": {
+            "case": "claim-unknown",
+            "injection": "BEFORE_AUTHORITY_CAS_DISPATCH",
+            "ticket_active": true
+          }
+        },
+        {
+          "timestamp": "2026-12-01T19:24:46.0555134Z",
+          "record": {
+            "atomic_publish": true,
+            "atomic_stale_rejected_no_partial_effect": true,
+            "case": "late-effect",
+            "injection": "GUARD_EXPIRED_AFTER_ACTUAL_PUBLICATION",
+            "journal": "97fb17b301897846cd9a00893ee68b79ec9b2c93",
+            "published": "e408d15b6e3946b04246138b74b5c6f7ecbdd87a",
+            "ticket_active": true
+          }
+        }
+      ]
+    },
+    {
+      "job_id": 142924061377,
+      "name": "broker_restart",
+      "conclusion": "success",
+      "log_url": "https://github.com/fshdghrmani/api13-authority-sandbox/actions/runs/46725738448/job/142924061377",
+      "decoded_utf8_log_sha256": "a61fd004c4df37b3ea4cf5886559fdf300b38c955c117c8dd70605551381b5df",
+      "records": [
+        {
+          "timestamp": "2026-12-01T19:25:21.7139252Z",
+          "record": {
+            "actual_authority_mutations": 0,
+            "case": "claim-unknown",
+            "fresh_job_denied": [
+              "claim-unknown-A",
+              "claim-unknown-B"
+            ],
+            "intent_sha256": "71d4f648a2784d501e8b2c9d52a04030e962d1d7f592274eb822112f83167750",
+            "journal": "137cbd520c1e0dd3ec0958c9a38962ad9ddbba3b",
+            "state": "035cdf55b52dab95b336048f9b9b9f011a589ff1",
+            "ticket": "0266668a360f79dd7a38415a6f3429c24f16fa02"
+          }
+        },
+        {
+          "timestamp": "2026-12-01T19:26:03.0427018Z",
+          "record": {
+            "actual_authority_mutations": 0,
+            "case": "late-effect",
+            "fresh_job_denied": [
+              "late-effect-A",
+              "late-effect-B"
+            ],
+            "intent_sha256": "552af76674e59309a77175b3d1e0e8c3930fe1c50e2de370982e038d19b0e587",
+            "journal": "97fb17b301897846cd9a00893ee68b79ec9b2c93",
+            "state": "e408d15b6e3946b04246138b74b5c6f7ecbdd87a",
+            "ticket": "03eb4dd6982ef2d95b8dc43583c5fafcab177640"
+          }
+        }
+      ]
+    },
+    {
+      "job_id": 142924961340,
+      "name": "readback",
+      "conclusion": "success",
+      "log_url": "https://github.com/fshdghrmani/api13-authority-sandbox/actions/runs/46725738448/job/142924961340",
+      "decoded_utf8_log_sha256": "041c5ed6b1342fed70e33212e70e7c76db43863ab598c91ff0d314b4e0c04148",
+      "records": [
+        {
+          "timestamp": "2026-12-01T19:26:22.5199258Z",
+          "record": {
+            "case": "claim-unknown",
+            "intent_sha256": "71d4f648a2784d501e8b2c9d52a04030e962d1d7f592274eb822112f83167750",
+            "journal": "137cbd520c1e0dd3ec0958c9a38962ad9ddbba3b",
+            "official_authority": false,
+            "official_run": false,
+            "product_latch_qualified": false,
+            "read_only_write_denial_http": 403,
+            "scope": "SYNTHETIC_READBACK",
+            "state": "035cdf55b52dab95b336048f9b9b9f011a589ff1",
+            "ticket": "0266668a360f79dd7a38415a6f3429c24f16fa02"
+          }
+        },
+        {
+          "timestamp": "2026-12-01T19:26:39.0269971Z",
+          "record": {
+            "case": "late-effect",
+            "intent_sha256": "552af76674e59309a77175b3d1e0e8c3930fe1c50e2de370982e038d19b0e587",
+            "journal": "97fb17b301897846cd9a00893ee68b79ec9b2c93",
+            "official_authority": false,
+            "official_run": false,
+            "product_latch_qualified": false,
+            "read_only_write_denial_http": 403,
+            "scope": "SYNTHETIC_READBACK",
+            "state": "e408d15b6e3946b04246138b74b5c6f7ecbdd87a",
+            "ticket": "03eb4dd6982ef2d95b8dc43583c5fafcab177640"
+          }
+        }
+      ]
+    }
+  ],
+  "access_probe": {
+    "run_id": 46811461640,
+    "job_id": 143222469128,
+    "head": "b055d193597a781cb4939de291ea71616f5f832a",
+    "conclusion": "failure",
+    "repository_public": true,
+    "anonymous_run_and_jobs_metadata_reached": true,
+    "anonymous_raw_log_download_http": 403,
+    "authenticated_raw_logs_readback": true,
+    "authenticated_rulesets_get_http": 200,
+    "returned_rulesets_count": 0,
+    "ruleset_enforcement_tested": false
+  },
+  "current_synthetic_ref_readback_matches": true,
+  "official_authority": false,
+  "official_run": false,
+  "product_latch_qualified": false
+}
